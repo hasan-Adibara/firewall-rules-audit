@@ -11,16 +11,14 @@ Every enterprise ruleset is an archaeological site. Migrations, audits, one-off 
 tmsh list security firewall policy /Common/Corp-East rule-order
 # Sophos: export the rulebase with hit counters for the observation window
 curl -k "https://fw01/api/objects/firewall-rules?expand=hits" \
-```
  -H "Authorization: Bearer $SOPHOS_TOKEN" -o rulebase.json
-```
 ```
 
 Then the analysis: for each rule, does any earlier rule fully cover its match space (source, destination, service, zone)? Is there a hit count above zero in the window? Does the source subnet still exist in current routing? Both lists -- the never-firing rules and the shadowed ones -- embarrass someone, and both are where the risk lives, because the effective policy is never the documented one until you have run this pass.
 
 ## "Any" is a symptom; stale ownership is the disease
 
-Yes, flag the `any/any` rules. But the rules that actually get networks compromised usually have a specific source, a specific destination, and a port like 3389, 22, or 445 -- with a source subnet that was legitimate three reorganizations ago. The chain I see constantly in internal assessments: a management port reachable from a user VLAN, permitted by a rule written for an admin jump box that was decommissioned, source subnet now assigned to ordinary clients. No rule looks alarming in isolation; the finding only exists when you cross-reference the ruleset against current network reality -- live address assignments, asset inventory, and actual traffic logs. The second-order meaning: a ruleset encodes the org chart of every past restructure, and auditing it against the current org chart is the whole job.
+Yes, flag the `any/any` rules. But the rules that actually get networks compromised usually have a specific source, a specific destination, and a port like 3389, 22, or 445 -- with a source subnet that was legitimate three reorganizations ago. The chain I see constantly in internal assessments: a management port reachable from a user VLAN, permitted by a rule written for an admin jump box that was decommissioned, source subnet now assigned to ordinary clients. No rule looks alarming in isolation; the finding only exists when you cross-reference the ruleset against current network reality -- live address assignments, asset inventory, and actual traffic logs. Read that way, a ruleset encodes the org chart of every past restructure, and auditing it against the current org chart is the whole job.
 
 ## The platforms fail differently, and the audit has to know it
 
@@ -43,8 +41,6 @@ The four questions I score with: does the destination hold credentials or data w
 
 The dirty secret of rule audits is that every stale rule you recommend deleting is defended by someone -- "we might need it." The audit that gets implemented comes with a safe removal procedure: disable, wait a logging cycle, then delete, with the traffic evidence attached. Rules that logged zero hits in the observation window get disabled, not deleted; deletions happen after a quiet quarter. Without that sequencing the report gets filed and the ruleset keeps growing, because a firewall policy, like code, needs a deprecation path. The mechanics of disabling differ by platform and the audit should hand the operator exact syntax -- on BIG-IP AFM the rule is removed from the policy's rule-order without deleting the definition, and on Sophos the rule's status is flipped to disabled with its original JSON preserved in the change ticket:
 ```
-
-```
 # F5: detach the rule from enforcement while keeping it for review
 tmsh modify security firewall policy /Common/Corp-East rules replace-all-with { existing... }
 tmsh save sys config
@@ -52,13 +48,13 @@ tmsh save sys config
 curl -k -X PATCH "https://fw01/api/objects/firewall-rules/<id>" \
  -H "Authorization: Bearer $SOPHOS_TOKEN" \
  -d '{"enabled": false, "comment": "audit-2026-12 zero hits 90d"}'
-``````
+````
 
 Logging closes the loop and is the most under-audited element of the stack: a rule without logging is a policy decision with no evidence trail -- you cannot answer, after an incident, whether it was used, by whom, or when it last fired. Turn rule-level logging on for the audit window, let it run, and let the hit counts drive the removal plan; the log volume is temporary and the evidence is permanent.
 
 ## Detection: the ruleset is also a sensor
 
-The second-order benefit of consistent logging is that the firewall becomes a detection surface, and the same data that justifies removing a stale rule will occasionally reveal a rule in active use by something nobody can identify -- which is a finding of a different and more urgent kind. What I actually instrument when a client keeps me past the audit: hits on management-service rules (SSH 22, HTTPS 443 to device management addresses) from sources outside the admin subnets, as a standing alert, because that is reconnaissance or worse; new rule creation events (F5 AFM and Sophos both audit administrative changes -- export them into the SIEM, since an attacker with admin access edits policy before anything else); and first-seen traffic on rules that had zero hits in the prior quarter, which is how dormant paths get weaponized. Field note: on a Sophos estate, the staleness analysis surfaced one rule with steady hits from a subnet the client could not attribute -- it turned out to be a former MSP's management range still permitted to the firewall's own SSH, two years after the contract ended. The ruleset knew the org chart better than anyone in the room; the audit's only job was to read it aloud. That is the discipline in one sentence: most audits check whether the promise is generous -- the ones that matter check whether anyone still remembers making it.
+The quieter benefit of consistent logging is that the firewall becomes a detection surface, and the same data that justifies removing a stale rule will occasionally reveal a rule in active use by something nobody can identify -- which is a finding of a different and more urgent kind. What I actually instrument when a client keeps me past the audit: hits on management-service rules (SSH 22, HTTPS 443 to device management addresses) from sources outside the admin subnets, as a standing alert, because that is reconnaissance or worse; new rule creation events (F5 AFM and Sophos both audit administrative changes -- export them into the SIEM, since an attacker with admin access edits policy before anything else); and first-seen traffic on rules that had zero hits in the prior quarter, which is how dormant paths get weaponized. On one Sophos estate, the staleness analysis surfaced one rule with steady hits from a subnet the client could not attribute -- it turned out to be a former MSP's management range still permitted to the firewall's own SSH, two years after the contract ended. The ruleset knew the org chart better than anyone in the room; the audit's only job was to read it aloud. That is the discipline in one sentence: most audits check whether the promise is generous -- the ones that matter check whether anyone still remembers making it.
 
 ---
 
