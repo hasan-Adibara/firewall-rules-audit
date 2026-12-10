@@ -69,6 +69,34 @@ Each stage has a lying mode, and misreading it costs credibility you do not get 
 
 The quieter benefit of consistent logging is that the firewall becomes a detection surface, and the same data that justifies removing a stale rule will occasionally reveal a rule in active use by something nobody can identify -- which is a finding of a different and more urgent kind. What I actually instrument when a client keeps me past the audit: hits on management-service rules (SSH 22, HTTPS 443 to device management addresses) from sources outside the admin subnets, as a standing alert, because that is reconnaissance or worse; new rule creation events (F5 AFM and Sophos both audit administrative changes -- export them into the SIEM, since an attacker with admin access edits policy before anything else); and first-seen traffic on rules that had zero hits in the prior quarter, which is how dormant paths get weaponized. On one Sophos estate, the staleness analysis surfaced one rule with steady hits from a subnet the client could not attribute -- it turned out to be a former MSP's management range still permitted to the firewall's own SSH, two years after the contract ended. The ruleset knew the org chart better than anyone in the room; the audit's only job was to read it aloud. That is the discipline in one sentence: most audits check whether the promise is generous -- the ones that matter check whether anyone still remembers making it.
 
+## The dialectic: the defense at its strongest is not a firewall feature
+
+The strongest version of this defense is intent-as-code, and it deserves an honest statement. Ruleset generated from infrastructure-as-code, every rule carrying a ticket ID in its name, a nightly CI diff comparing deployed policy against the source of truth, automatic expiry on rules whose ticket closed, and rule-level logging streamed to the SIEM with an alert on first-seen sources. Stated plainly: this is a real defense. With a complete source of truth, ownership decay becomes a diff instead of an archaeology dig, and the 2021 migration rule dies at day 90 without anyone's courage being required. The bypass evolution against it happened at the edges of the pipeline, not through it: break-glass changes made during incidents with a promise to codify later, vendor appliances whose local CLI edits never touch the repo, and the NAT object layer that lives outside the policy file. Every one of those is a rule with no ticket, and the attacker does not need to beat the pipeline -- they need one rule that predates it. I have yet to audit an estate where IaC coverage of the effective enforcement points was complete; NAT rules, cloud route tables, host firewalls, and load balancer ACLs are the recurring blind spots. Where it genuinely holds: for everything inside the pipeline, staleness drops to near zero and every exception has a name and an expiry date. The honest summary: the defense converts reachability into accountability, and it fails at exactly the places accountability was never assigned.
+
+## End-to-end trace: one ticket, one rule, four years
+
+Follow one artifact: firewall rule #4172, source 10.44.12.0/24, destination 10.2.7.31:3389, created 2022-03 for "P2V migration admin access," change ticket CHG008821. Hop 1: change window, rule pushed through the GUI by a network admin, no commit comment. Transition: business intent to enforcement. Hop 2: the migration ends in May 2022, the ticket closes, and nothing in the closure checklist says "remove the rule." Transition: context expires while enforcement persists -- this is the decay moment. Hop 3: 2023 re-IP; 10.44.12.0/24 is reassigned to the guest Wi-Fi VLAN in the DHCP scope, and the rule object still points at the same CIDR. Transition: subnet identity decouples from rule intent. Hop 4: 2024, a contractor laptop on guest Wi-Fi sweeps 3389 across the segment; the rule permits RDP to a legacy hypervisor host running an unpatched management service; rule logging was never enabled, so nothing surfaces. Hop 5: my 2026 audit correlates the rule against current DHCP scopes, finds the match, and the negative test -- one RDP attempt from the guest VLAN -- succeeds on the first packet. Each hop was silent and each was somebody's reasonable local decision. The vulnerability was never a line of syntax; it was the missing transition at hop 2.
+
+## Actor tiers on a decayed rule
+
+Script kiddie: internal scan after a phish -- nmap -p- from a compromised laptop, 3389 found open, Hydra thrown at it. The firewall sees nothing distinctive because the decayed rule makes hostile traffic look ordinary. Organized intrusion set: values the same rule differently -- they enumerate management-plane reachability first because they know firewalls rot, they use the decayed path for lateral movement during business hours to blend, and they exfil through an approved-looking flow. Advanced/resourced actor: never touches the decayed rule. They map which permits have logging disabled -- that absence is itself reconnaissance -- and treat unlogged allows as a private corridor. What defenders actually see, per tier: noise, then plausible internal traffic, then nothing. That progression is the argument for rule-level logging as a detection surface rather than a storage cost.
+
+## Detection engineering: dormant-path first-seen
+
+```
+AzureDiagnostics
+| where Category == "AzureFirewallNetworkRule"
+| summarize firstSeen=min(TimeGenerated), flows=count() by DestinationPort, SourceIp, DestinationIp
+| where firstSeen > ago(30d) and DestinationPort in (22,3389,445,5985,5986)
+| join kind=inner (inv_stale_rules) on DestinationIp, DestinationPort
+```
+
+False-positive budget: legitimate new flows to management ports appear whenever a jump host or patching tool ships. I budget five to ten triaged hits a month on a mid-size estate and accept them, because each hit is either a new untracked management path (a finding in itself) or a dormant rule waking up. The join against the stale-rule inventory is what keeps the budget honest; without it, every DHCP reassignment fires the rule and the alert dies of noise within a quarter.
+
+## What I would hunt next
+
+Three surfaces the decay model implies but audits rarely touch. NAT objects: policy reviews audit filter rules and forget that a DNAT is itself a permit with a public face. Host firewalls: Windows Firewall and iptables on servers carry decayed strata no network audit ever sees -- pull them during a live-response exercise and diff against the network layer. And the cloud side door: security groups created by CI pipelines against 90-day-old tickets that never closed. Same decay, new substrate, and nobody's firewall audit covers the account where it actually fires.
+
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
