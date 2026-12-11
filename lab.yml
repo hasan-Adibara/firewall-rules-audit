@@ -1,0 +1,21 @@
+# Lab for firewall-rules-audit. The topic is offline analysis, so the "lab" is
+# a container that regenerates a lab ruleset with iptables-save and feeds it
+# through the auditor -- proving the parser works against real tool output,
+# not just the embedded sample.
+#
+# One-shot setup (from this directory):
+#   docker compose up -d
+#   docker compose exec auditor sh -c "iptables-save > /tmp/rules.txt || true"
+#   # if the container lacks NET_ADMIN, use the embedded sample instead:
+#   docker compose exec auditor python /poc.py
+#   python ../v5-poc/firewall-rules-audit-poc.py /tmp/rules.txt   # from host
+# Teardown: docker compose down -v
+
+services:
+  auditor:
+    image: python:3.12-slim
+    cap_add:
+      - NET_ADMIN            # needed only so iptables-save returns real output
+    volumes:
+      - ../v5-poc/firewall-rules-audit-poc.py:/poc.py:ro
+    command: ["sleep", "infinity"]
